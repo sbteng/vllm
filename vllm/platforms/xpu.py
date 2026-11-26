@@ -116,6 +116,19 @@ def get_mem_info_wrapper(
     # Call the underlying C++ implementation
     free, total = torch.ops._C_cache_ops.getMemoryInfo(device)
 
+    # The underlying getMemoryInfo op resolves free memory via the Level
+    # Zero usable-memory extension. Where that extension is unavailable
+    # (e.g. in WSL2, where GPU paravirtualization does not expose it), the
+    # query degenerates to free == total instead of failing. Memory
+    # profiling then measures zero consumption and KV cache sizing
+    # over-allocates. Detect the degenerate value and fall back to estimating
+    # free memory from the caching allocator's reserved size.
+    # NOTE: the estimate only accounts for allocations made by this process
+    # through the PyTorch caching allocator; memory used by other processes
+    # or by non-PyTorch allocations is not reflected.
+    if free >= total:
+        free = max(0, total - torch.xpu.memory_reserved(device))
+
     return free, total
 
 
